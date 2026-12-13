@@ -14,6 +14,8 @@ def sparkline(points: list[dict], highlight_url: str | None = None) -> Markup:
 
     Each point is a decision document: value, lower_boundary, upper_boundary, result.
     FAIL runs are red dots; the run being viewed gets a ring.
+    One-sided checks (check_by_gte_min => lower only, check_by_lte_max => upper only)
+    shade from the boundary to the chart edge instead of requiring both bounds.
     """
     pts = [p for p in points if isinstance(p.get("value"), (int, float))]
     if len(pts) < 2:
@@ -30,14 +32,32 @@ def sparkline(points: list[dict], highlight_url: str | None = None) -> Markup:
     def y(v):
         return H - PAD - (v - lo) * (H - 2 * PAD) / (hi - lo)
 
-    band_top, band_bot = [], []
+    segments: list[tuple[list[str], list[str]]] = []
+    cur_top: list[str] = []
+    cur_bot: list[str] = []
     for i, p in enumerate(pts):
-        if isinstance(p.get("upper_boundary"), (int, float)) and isinstance(p.get("lower_boundary"), (int, float)):
-            band_top.append(f"{x(i):.1f},{y(p['upper_boundary']):.1f}")
-            band_bot.append(f"{x(i):.1f},{y(p['lower_boundary']):.1f}")
+        lb = p.get("lower_boundary")
+        ub = p.get("upper_boundary")
+        lb_f = lb if isinstance(lb, (int, float)) and not isinstance(lb, bool) else None
+        ub_f = ub if isinstance(ub, (int, float)) and not isinstance(ub, bool) else None
+        if lb_f is not None and ub_f is not None:
+            top, bot = ub_f, lb_f
+        elif lb_f is not None:
+            top, bot = hi, lb_f  # gte_min: pass region [lower, +inf) -> shade to chart edge
+        elif ub_f is not None:
+            top, bot = ub_f, lo  # lte_max: pass region (-inf, upper] -> shade to chart edge
+        else:
+            if cur_top:
+                segments.append((cur_top, cur_bot))
+                cur_top, cur_bot = [], []
+            continue
+        cur_top.append(f"{x(i):.1f},{y(top):.1f}")
+        cur_bot.append(f"{x(i):.1f},{y(bot):.1f}")
+    if cur_top:
+        segments.append((cur_top, cur_bot))
     parts = [f'<svg class="spark" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img">']
-    if band_top:
-        parts.append(f'<polygon class="band" points="{" ".join(band_top + band_bot[::-1])}"/>')
+    for seg_top, seg_bot in segments:
+        parts.append(f'<polygon class="band" points="{" ".join(seg_top + seg_bot[::-1])}"/>')
     line = " ".join(f"{x(i):.1f},{y(p['value']):.1f}" for i, p in enumerate(pts))
     parts.append(f'<polyline class="line" points="{line}"/>')
     for i, p in enumerate(pts):
